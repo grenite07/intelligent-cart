@@ -243,6 +243,14 @@ def _run_llm_agent(
     except ImportError:
         return None
 
+    try:
+        import langchain  # type: ignore[import-not-found]
+        for attr, default in (("verbose", False), ("debug", False), ("llm_cache", None)):
+            if not hasattr(langchain, attr):
+                setattr(langchain, attr, default)
+    except ImportError:
+        pass
+
     tool_steps: list[dict[str, Any]] = []
     collected_products: dict[int, dict[str, Any]] = {}
     pending_action: Optional[dict[str, Any]] = None
@@ -322,51 +330,56 @@ def _run_llm_agent(
     tools_by_name = {t.name: t for t in tools}
 
     model_name = os.getenv("GROQ_MODEL", "qwen/qwen3-32b")
-    llm = ChatGroq(
-        model=model_name,
-        temperature=0,
-        max_tokens=MAX_RESPONSE_TOKENS,
-        api_key=api_key,
-    ).bind_tools(tools)
+    try:
+        llm = ChatGroq(
+            model=model_name,
+            temperature=0,
+            max_tokens=MAX_RESPONSE_TOKENS,
+            api_key=api_key,
+            verbose=False,
+        ).bind_tools(tools)
 
-    messages: list[Any] = [SystemMessage(content=SYSTEM_PROMPT)]
-    if cart_state and cart_state.get("items"):
-        cart_summary = ", ".join(
-            f"{it['quantity']}x {it['name']} (${it['unit_price']:.2f})"
-            for it in cart_state["items"]
-        )
-        messages.append(SystemMessage(content=f"Current user cart (read-only): {cart_summary}"))
+        messages: list[Any] = [SystemMessage(content=SYSTEM_PROMPT)]
+        if cart_state and cart_state.get("items"):
+            cart_summary = ", ".join(
+                f"{it['quantity']}x {it['name']} (${it['unit_price']:.2f})"
+                for it in cart_state["items"]
+            )
+            messages.append(SystemMessage(content=f"Current user cart (read-only): {cart_summary}"))
 
-    for h in (history or [])[-6:]:
-        role = h.get("role")
-        content = str(h.get("content", ""))[:800]
-        if role == "user":
-            messages.append(HumanMessage(content=content))
-        elif role == "assistant":
-            messages.append(AIMessage(content=content))
+        for h in (history or [])[-6:]:
+            role = h.get("role")
+            content = str(h.get("content", ""))[:800]
+            if role == "user":
+                messages.append(HumanMessage(content=content))
+            elif role == "assistant":
+                messages.append(AIMessage(content=content))
 
-    messages.append(HumanMessage(content=message))
+        messages.append(HumanMessage(content=message))
 
-    reply_text = ""
-    for _ in range(MAX_AGENT_STEPS):
-        ai_msg = llm.invoke(messages)
-        messages.append(ai_msg)
-        tool_calls = getattr(ai_msg, "tool_calls", None) or []
-        if not tool_calls:
-            reply_text = str(ai_msg.content or "").strip()
-            break
-        for tc in tool_calls:
-            name = tc.get("name")
-            args = tc.get("args", {})
-            fn = tools_by_name.get(name)
-            if not fn:
-                output = json.dumps({"error": f"Unknown tool: {name}"})
-            else:
-                try:
-                    output = fn.invoke(args)
-                except Exception as exc:
-                    output = json.dumps({"error": str(exc)})
-            messages.append(ToolMessage(content=str(output), tool_call_id=tc.get("id", name)))
+        reply_text = ""
+        for _ in range(MAX_AGENT_STEPS):
+            ai_msg = llm.invoke(messages)
+            messages.append(ai_msg)
+            tool_calls = getattr(ai_msg, "tool_calls", None) or []
+            if not tool_calls:
+                reply_text = str(ai_msg.content or "").strip()
+                break
+            for tc in tool_calls:
+                name = tc.get("name")
+                args = tc.get("args", {})
+                fn = tools_by_name.get(name)
+                if not fn:
+                    output = json.dumps({"error": f"Unknown tool: {name}"})
+                else:
+                    try:
+                        output = fn.invoke(args)
+                    except Exception as exc:
+                        output = json.dumps({"error": str(exc)})
+                messages.append(ToolMessage(content=str(output), tool_call_id=tc.get("id", name)))
+    except Exception as exc:
+        print(f"[intelligent_cart] Groq LLM call failed, falling back to grounded-local: {exc}")
+        return None
 
     if not reply_text:
         reply_text = "I checked our catalog for you. Review the grounded matches below."

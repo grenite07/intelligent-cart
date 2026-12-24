@@ -21,9 +21,9 @@ from reviews_api import get_product_reviews, get_ratings_for_products
 from setup_db import ensure_schema
 from intelligent_cart import get_product_by_id_db, run_shopping_agent
 
-load_dotenv()
-
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+
 DB_PATH = os.getenv("STORE_DB_PATH") or os.path.join(BASE_DIR, "store.db")
 RESOURCES_DIR = os.path.join(BASE_DIR, "resources")
 
@@ -38,7 +38,7 @@ app = FastAPI(
 
 # CORS is restricted to an explicit comma-separated allow-list.
 _raw_origins = os.getenv("ALLOWED_ORIGINS", "")
-ALLOWED_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]
+ALLOWED_ORIGINS = [origin.strip().rstrip("/") for origin in _raw_origins.split(",") if origin.strip()]
 if not ALLOWED_ORIGINS or "*" in ALLOWED_ORIGINS:
     raise RuntimeError("Set ALLOWED_ORIGINS to an explicit list of allowed frontend origins.")
 
