@@ -45,6 +45,22 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { error: authError } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin },
+      });
+      if (authError) throw authError;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start Google sign-in.");
+      setLoading(false);
+    }
+  };
+
   const handleMagicLink = async () => {
     setLoading(true);
     setError(null);
@@ -142,6 +158,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
         <div className="mt-3 space-y-3">
           <button
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleSignIn}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] px-5 py-3 text-xs font-semibold text-white transition hover:border-cyan-400/40 hover:bg-white/[0.12] disabled:opacity-50"
+          >
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4 text-cyan-300" />}
+            Continue with Google (Gmail)
+          </button>
+          <button
+            type="button"
             disabled={loading || !email.trim()}
             onClick={handleMagicLink}
             className="flex w-full items-center justify-center gap-2 rounded-2xl border border-cyan-400/25 bg-cyan-500/10 px-5 py-3 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/20 disabled:opacity-50"

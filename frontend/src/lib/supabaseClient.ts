@@ -79,24 +79,72 @@ function assertConfigured() {
 export const supabase = {
   auth: {
     async getSession(): Promise<{ data: { session: SupabaseSession | null }; error: Error | null }> {
-      if (typeof window !== "undefined" && window.location.hash.includes("access_token=")) {
-        const hashParams = new URLSearchParams(window.location.hash.slice(1));
-        const accessToken = hashParams.get("access_token");
-        const refreshToken = hashParams.get("refresh_token") || undefined;
-        const expiresIn = Number(hashParams.get("expires_in") || "3600");
-        window.history.replaceState({}, "", window.location.pathname + window.location.search);
+      if (typeof window !== "undefined") {
+        const hashParams = window.location.hash.startsWith("#")
+          ? new URLSearchParams(window.location.hash.slice(1))
+          : new URLSearchParams();
+        const searchParams = new URLSearchParams(window.location.search);
 
-        if (accessToken) {
-          const user = await fetchSupabaseUser(accessToken);
+        const authError =
+          hashParams.get("error_description") ||
+          searchParams.get("error_description") ||
+          hashParams.get("error") ||
+          searchParams.get("error");
+        if (authError) {
+          window.history.replaceState({}, "", window.location.pathname);
+          return { data: { session: null }, error: new Error(authError) };
+        }
+
+        const tokenHash = searchParams.get("token_hash");
+        const verifyType = searchParams.get("type");
+        if (tokenHash && verifyType && isSupabaseConfigured) {
+          window.history.replaceState({}, "", window.location.pathname);
+          const res = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_ANON_KEY,
+            },
+            body: JSON.stringify({ token_hash: tokenHash, type: verifyType }),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok || !body.access_token) {
+            return {
+              data: { session: null },
+              error: new Error(body.error_description || body.msg || body.message || "Magic link verification failed."),
+            };
+          }
+          const user = body.user || (await fetchSupabaseUser(body.access_token));
           if (user) {
             const session: SupabaseSession = {
-              access_token: accessToken,
-              refresh_token: refreshToken,
-              expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+              access_token: body.access_token,
+              refresh_token: body.refresh_token,
+              expires_at: body.expires_at || Math.floor(Date.now() / 1000) + Number(body.expires_in || 3600),
               user,
             };
             saveSession(session, "SIGNED_IN");
             return { data: { session }, error: null };
+          }
+        }
+
+        if (hashParams.has("access_token")) {
+          const accessToken = hashParams.get("access_token");
+          const refreshToken = hashParams.get("refresh_token") || undefined;
+          const expiresIn = Number(hashParams.get("expires_in") || "3600");
+          window.history.replaceState({}, "", window.location.pathname + window.location.search);
+
+          if (accessToken) {
+            const user = await fetchSupabaseUser(accessToken);
+            if (user) {
+              const session: SupabaseSession = {
+                access_token: accessToken,
+                refresh_token: refreshToken,
+                expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+                user,
+              };
+              saveSession(session, "SIGNED_IN");
+              return { data: { session }, error: null };
+            }
           }
         }
       }
@@ -200,13 +248,36 @@ export const supabase = {
       }
     },
 
+    async signInWithOAuth(params: {
+      provider: "google";
+      options?: { redirectTo?: string };
+    }): Promise<{ error: Error | null }> {
+      try {
+        assertConfigured();
+        const redirectTo = params.options?.redirectTo || window.location.origin;
+        const url = new URL(`${SUPABASE_URL}/auth/v1/authorize`);
+        url.searchParams.set("provider", params.provider);
+        url.searchParams.set("redirect_to", redirectTo);
+        window.location.assign(url.toString());
+        return { error: null };
+      } catch (err) {
+        return {
+          error: err instanceof Error ? err : new Error("Could not start Google sign-in."),
+        };
+      }
+    },
+
     async signInWithOtp(params: {
       email: string;
       options?: { emailRedirectTo?: string };
     }): Promise<{ error: Error | null }> {
       try {
         assertConfigured();
-        const res = await fetch(`${SUPABASE_URL}/auth/v1/otp`, {
+        const url = new URL(`${SUPABASE_URL}/auth/v1/otp`);
+        if (params.options?.emailRedirectTo) {
+          url.searchParams.set("redirect_to", params.options.emailRedirectTo);
+        }
+        const res = await fetch(url.toString(), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -215,7 +286,6 @@ export const supabase = {
           body: JSON.stringify({
             email: params.email.trim(),
             create_user: true,
-            email_redirect_to: params.options?.emailRedirectTo,
           }),
         });
         const body = await res.json().catch(() => ({}));
